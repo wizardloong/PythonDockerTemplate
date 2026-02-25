@@ -1,0 +1,15 @@
+# config
+python-dotenv
+
+# db
+SQLAlchemy[asyncio]
+alembic
+asyncpg
+psycopg[binary]
+
+# redis / queue
+redis
+arq
+
+# telegram
+aiogram>=3.4

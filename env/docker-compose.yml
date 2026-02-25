@@ -1,0 +1,64 @@
+name: pythonDockerTemplate
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: env/app/Dockerfile
+    volumes:
+      - ../app:/project/app
+      - .:/project/env
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/project
+    depends_on:
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_started
+    networks:
+      - back_net
+    restart: always
+
+  worker:
+    build:
+      context: ..
+      dockerfile: env/worker/Dockerfile
+    volumes:
+      - ../app:/project/app
+      - .:/project/env
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/project
+    depends_on:
+      redis:
+        condition: service_started
+      postgres:
+        condition: service_started
+    networks:
+      - back_net
+    restart: always
+
+  redis:
+    image: redis:7-alpine
+    networks:
+      - back_net
+    restart: always
+
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - .env
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - back_net
+    restart: always
+
+volumes:
+  postgres_data:
+
+networks:
+  back_net:
