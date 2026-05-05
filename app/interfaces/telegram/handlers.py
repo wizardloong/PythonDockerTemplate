@@ -7,11 +7,11 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models.generation_job import GenerationStatus
-from app.repos.job_repository import JobRepository
-from app.services.job_service import JobQueueService
-from app.services.user_service import UserService
+from app.application.ports import JobQueuePort
+from app.application.services import GenerationJobApplicationService, UserApplicationService
 from app.interfaces.telegram.keyboards.menu import MenuText, main_menu_keyboard
+from app.repos.job_repository import SqlAlchemyJobRepository
+from app.repos.user_repository import SqlAlchemyUserRepository
 from app.storage.db import SessionFactory
 
 
@@ -21,15 +21,18 @@ class DefaultStates(StatesGroup):
 
 class TelegramHandlers:
     """
-    Stateless wiring: только фабрика сессий в __init__.
-    Репозитории и сервисы создаются внутри хендеров для текущего unit of work.
+    Composition root на границе Telegram: фабрика сессий и порт очереди.
+    Application-сервисы собираются внутри блока async with session.
     """
 
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
+        *,
+        job_queue: JobQueuePort,
     ):
         self._session_factory = session_factory
+        self._job_queue = job_queue
 
     def register(self, router: Router) -> None:
         router.message.register(self.start_handler, Command("start"))
@@ -43,8 +46,9 @@ class TelegramHandlers:
 
     async def start_handler(self, message: Message) -> None:
         async with self._session_factory() as session:
-            user_service = UserService(session)
-            await user_service.get_or_create_user(message.from_user)
+            users = SqlAlchemyUserRepository(session)
+            svc = UserApplicationService(users)
+            await svc.get_or_create_user(message.from_user.id)
             await session.commit()
 
         keyboard = ReplyKeyboardMarkup(
@@ -62,23 +66,18 @@ class TelegramHandlers:
 
     async def run_job_handler(self, message: Message) -> None:
         async with self._session_factory() as session:
-            user_service = UserService(session)
-            user = await user_service.get_or_create_user(message.from_user)
-
-            job_repo = JobRepository(session)
-
-            job = await job_repo.create(
-                user_id=user.id,
-                input_text=message.text,
+            users = SqlAlchemyUserRepository(session)
+            jobs = SqlAlchemyJobRepository(session)
+            gen = GenerationJobApplicationService(users=users, jobs=jobs)
+            dto = await gen.create_queued_job(
+                telegram_user_id=message.from_user.id,
+                input_text=(message.text or "").strip(),
                 duration_sec=10,
                 tokens_spent=2,
-                status=GenerationStatus.QUEUED,
             )
-
             await session.commit()
 
-        queue = await JobQueueService.create()
-        await queue.enqueue_generation(job.id)
+        await self._job_queue.enqueue_generation(dto.id)
 
         await message.answer("Задача поставлена в очередь 🚀")
 
@@ -91,8 +90,8 @@ class TelegramHandlers:
         await message.answer("Спасибо за ваше мнение ❤️")
 
 
-def setup_handlers(dispatcher: Dispatcher) -> None:
+def setup_handlers(dispatcher: Dispatcher, *, job_queue: JobQueuePort) -> None:
     router = Router()
     router.message.filter(F.chat.type == "private")
-    TelegramHandlers(SessionFactory).register(router)
+    TelegramHandlers(SessionFactory, job_queue=job_queue).register(router)
     dispatcher.include_router(router)

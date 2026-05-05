@@ -1,12 +1,11 @@
 import asyncio
 import logging
-from pathlib import Path
-import os
 
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.config import settings
+from app.infrastructure.queue_arq import ArqJobQueue
 from app.interfaces.telegram.handlers import setup_handlers
 
 logger = logging.getLogger(__name__)
@@ -18,9 +17,6 @@ async def main():
     Sets up logging, bot, dispatcher and handlers.
     """
 
-    # =========================
-    # Настройка логирования
-    # =========================
     log_dir = settings.LOG_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -37,22 +33,20 @@ async def main():
         ]
     )
 
-    # =========================
-    # Инициализация бота
-    # =========================
     bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
     dp = Dispatcher(bot=bot, storage=MemoryStorage())
 
-    setup_handlers(dp)
-    logger.info('Telegram handlers setup complete.')
-
-    # Удаляем старые вебхуки
-    await bot.delete_webhook(drop_pending_updates=True)
-
-    logger.info('Starting polling...')
+    job_queue = await ArqJobQueue.create()
     try:
+        setup_handlers(dp, job_queue=job_queue)
+        logger.info('Telegram handlers setup complete.')
+
+        await bot.delete_webhook(drop_pending_updates=True)
+
+        logger.info('Starting polling...')
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        await job_queue.close()
         await bot.session.close()
         logger.info('Bot shutdown complete.')
 

@@ -13,7 +13,7 @@ class BaseRepository(Generic[ModelType]):
     Generic base repository providing common CRUD operations.
 
     All repositories should inherit from this class:
-        class UserRepository(BaseRepository[User]): ...
+        class SqlAlchemyFooRepository(BaseRepository[Foo]): ...
     """
 
     def __init__(self, session: AsyncSession, model: Type[ModelType]):
