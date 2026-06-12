@@ -45,7 +45,7 @@ class Settings:
     def validate(self) -> None:
         """Validate required settings."""
         if not self.POSTGRES_DB:
-            raise ValueError("RUNWAY_API_KEY is not set in environment variables")
+            raise ValueError("POSTGRES_DB is not set in environment variables")
 
 
 settings = Settings()
